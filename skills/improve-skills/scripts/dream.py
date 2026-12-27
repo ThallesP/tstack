@@ -306,10 +306,12 @@ def diff(proposal):
     return "\n".join(lines)
 
 
-def render(proposal):
+def render(proposal, exact=False):
     out = [f"### {proposal['id']}: {proposal['title']}", f"`{proposal['target']}`, {proposal['pattern']}. {proposal['why']}", ""]
     out += [f"> {squash_keep_case(e['quote'])} ({e['at'][:10]}, {e['thread']})\n" for e in proposal["evidence"]]
     out += ["````diff", diff(proposal), "````"]
+    if exact:
+        out += ["Exact replacement text (`new`):", "````", proposal["new"], "````"]
     if "score" in proposal:
         out.append(f"Judge: {proposal['score']}/10. {proposal['reason']}")
     return "\n".join(out)
@@ -323,12 +325,15 @@ the user's own messages. You are the second opinion: don't edit anything, don't 
 Score each from 0 to 10. High means: the quotes really show the user correcting an agent, repeating themselves or
 getting annoyed; the edit would have prevented it; it holds beyond that one task; it is short, clear and doesn't
 contradict or repeat the file it goes into. Read the target file around the edit (`git -C {repo} show origin/main:<path>`
-for a skill, `{rules}` for CLAUDE.md). Set keep to false when the quote is about one task only, the edit says more than
-the quotes support, it rewords something denied below, or a skill's text names an employer, a client, a host or anything
-personal (that repo is public).
+for a skill, `{rules}` for CLAUDE.md).
+
+When the pattern is real but the edit says more than the quotes support, don't reject it: put a narrower replacement for
+the edit's added text in "new" (the whole replacement text, not a diff), a matching "title", and score that version. The user decides in the end.
+Set keep to false only when the quotes are about one task and nothing more, the file already says it, it rewords something
+denied below, or a skill's text names an employer, a client, a host or anything personal (that repo is public).
 
 Reply with only this JSON, one entry per proposal:
-[{{"id": "P1", "score": 7, "keep": true, "reason": "one sentence"}}]
+[{{"id": "P1", "score": 7, "keep": true, "reason": "one sentence", "new": "only when you narrowed it", "title": "same"}}]
 
 ## Denied by the user before
 
@@ -359,7 +364,7 @@ def propose(args):
         print("nothing to judge")
         return
     denied_list = "\n".join(f"- {p['target']}: {p['title']}" for p in denied) or "none"
-    write_text(path("judge-brief.md"), JUDGE.format(repo=REPO, rules=GLOBAL_RULES[0], denied=denied_list, proposals="\n\n".join(map(render, accepted))))
+    write_text(path("judge-brief.md"), JUDGE.format(repo=REPO, rules=GLOBAL_RULES[0], denied=denied_list, proposals="\n\n".join(render(p, exact=True) for p in accepted)))
     print(f"{len(accepted)} to judge: {', '.join(p['id'] for p in accepted)}\nbrief: {path('judge-brief.md')}")
 
 
@@ -370,8 +375,15 @@ def judge(args):
     missing = [p["id"] for p in unjudged if not isinstance(verdicts.get(p["id"], {}).get("score"), (int, float))]
     if missing or not unjudged:
         fail(f"no verdict for {', '.join(missing)}" if missing else "nothing is waiting for a verdict")
+    db, theirs, denied = database(), upstream_skills(), read("denied.json", [])
     for p in unjudged:
         v = verdicts[p["id"]]
+        if v.get("new"):
+            narrowed = {**p, "new": str(v["new"]), "title": str(v.get("title") or p["title"])}
+            if why_not := problem(db, narrowed, theirs, denied, []):
+                print(f"{p['id']}: kept the original text, the judge's version was refused: {why_not}")
+            else:
+                p.update(new=narrowed["new"], title=narrowed["title"])
         p.update(score=v["score"], reason=redact(str(v.get("reason", ""))), keep=v.get("keep") is True and v["score"] >= MIN_SCORE)
     ranked = sorted(read("pending.json", []) + [p for p in unjudged if p["keep"]], key=lambda p: -p["score"])
     for p in [p for p in unjudged if not p["keep"]] + ranked[KEEP:]:

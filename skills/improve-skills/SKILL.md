@@ -43,7 +43,7 @@ Two scheduled runs: `/improve-skills` at 4am his time and `/improve-skills revie
 
    It refuses what has no exact quote, was denied before, isn't small, or could leak something. Fix a refusal only when the proposal is really sound; never reword a denied one to get it through. No patterns is a good night: go to step 5.
 
-4. **Judge.** A model from another provider scores them, never you. `delegate_task` with `role: "review"`, `target: {"providerInstanceId": "codex", "model": "gpt-6.2-sol", "options": {"reasoningEffort": "high"}}` and the task `Read <brief path> and do what it says. Reply with only the JSON.` End your turn; its result wakes you. Save the JSON as it came to `/tmp/dream-<date>-verdict.json` and run `$S judge <file>`, which keeps the best 5. If Codex can't run, use the `antigravity` provider's `gemini-4-neon`. If neither can, stop without marking, so tomorrow's run covers today too.
+4. **Judge.** A model from another provider scores them, never you. `delegate_task` with `role: "review"`, `target: {"providerInstanceId": "codex", "model": "gpt-6.2-sol", "options": {"reasoningEffort": "high"}}` and the task `Read <brief path> and do what it says. Reply with only the JSON.` End your turn; its result wakes you. Save the JSON as it came to `/tmp/dream-<date>-verdict.json` and run `$S judge <file>`, which takes over any wording the judge narrowed and keeps the best 5. If Codex can't run, use the `antigravity` provider's `gemini-4-neon`. If neither can, stop without marking, so tomorrow's run covers today too.
 
 5. **Mark.** `$S mark --at <started>`. Reply in one line: how many wait for the morning. Don't ask him anything at night.
 
