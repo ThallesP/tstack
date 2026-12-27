@@ -45,7 +45,7 @@ git fetch --no-tags upstream && git merge upstream/main
 | `paper` | designs in Paper through its desktop app |
 | `screen-demo` | Screen Studio-style demo videos, scripted |
 | `tick-wake` | runs a script on a timer and wakes a thread only when it prints something |
-| `improve-skills` | daily: reads recent sessions and fixes these skills from evidence |
+| `improve-skills` | dreaming: a nightly job finds where I corrected my agents and proposes small rule edits, with my exact words as evidence and a second model as judge; I approve or deny each diff in the morning |
 | `improve-dictation` | daily: fixes what my speech to text keeps mishearing |
 
 They are written for my machine (Linux, GNOME, T3 Code), so expect to change paths. Private values live in `~/.config/<skill>/`, never here.

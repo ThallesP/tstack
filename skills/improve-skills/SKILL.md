@@ -1,81 +1,58 @@
 ---
 name: improve-skills
-description: Review recent Claude Code and Codex sessions and improve the tstack skills from evidence. Commands and scripts agents keep writing by hand become skill scripts, corrections Thalles repeats become skill rules, recurring workflows with no skill become skill proposals. Commits straight to main on ThallesP/tstack, never a PR. Runs daily from a T3 scheduled task. Usage: /improve-skills [--since <ISO time>]
+description: "Dreaming: a nightly job reads what Thalles typed to his agents, finds where he corrected them, repeated himself or got annoyed, and proposes up to 5 small edits to CLAUDE.md or a skill, each backed by his exact words and judged by a second model. It never applies anything: in the morning he approves or denies each diff, and a denial never comes back. Usage: /improve-skills (the night run) | /improve-skills review (show the diffs and ask) | \"approve P3, deny P4\""
 ---
 
 # Improve skills
 
-`S=~/.agents/skills/improve-skills/scripts`. tstack lives at `/work/tstack` (`github.com/ThallesP/tstack`, **public**). That checkout is what every harness loads, so never edit it in place. Work in a worktree, push to `main`, then fast-forward the checkout.
+`S="python3 -I $HOME/.agents/skills/improve-skills/scripts/dream.py"`
 
-## 1. Sync the live checkout
+Two scheduled runs: `/improve-skills` at 4am his time and `/improve-skills review` at 9am. The script reads T3 Code's database, where each message says whether a person typed it, and removes secrets before you see anything. Read his messages only through it, never from the raw database or session logs.
 
-If `/work/tstack` is on `main`, `git -C /work/tstack pull --ff-only` and run `/work/tstack/install.sh`, so changes merged since the last run and any new skills go live. Uncommitted changes there are another session's work that never got committed. Untouched for 12 hours (`find <path> -mmin -720` prints nothing) and no claude/codex process with its cwd in `/work/tstack` mid-turn: syntax-check its scripts, check it against "The repo is public" in step 5, commit it as-is in `/work/tstack`, one commit per skill, and push to main. Fresher ones stay: never stash or discard them. They don't stop this run, since you commit from a worktree; `pull --ff-only` refuses only when a commit touches the same files. If it is on another branch, still push to main, but don't pull.
+**Never apply an edit he hasn't approved.** At night, don't touch CLAUDE.md, a skill or any other file outside `/tmp`.
 
-## 2. Digest the sessions
+## Night run
 
-```bash
-python3 -I $S/digest.py            # since the last review (24h on first run)
-python3 -I $S/digest.py --since 2026-10-01T00:00:00Z
-```
+1. **Collect.** `$S collect` prints the digest path and a `started` time; keep it for step 5. With `"messages": 0`, go to step 5. Read the whole digest: what he denied before, what already waits for him, and every message he typed with the end of the agent reply before it.
 
-It prints JSON with the digest path and a `started` time. Keep `started` for step 7. With `"sessions": 0`, skip to step 7.
+2. **Find the patterns.** Every spot where he
+   - **corrected** the agent: undid, redirected or rejected what it did;
+   - **repeated** himself: asked again for something he already said, in this thread or another. Check with `$S grep '<regex>' --days 30`;
+   - got **annoyed**.
 
-Read the whole digest. It has:
-- the skills used in the window;
-- commands and inline scripts agents ran by hand in 2+ runs (a run is a session on one day, so each day of a scheduled thread counts), counted over the last 14 days and shown only if they came back inside the window (plain reads, lone skill-script calls and JSON heredocs are left out);
-- every session in the window that has messages or skills (the rest are only counted), with Thalles's messages and the tail of the agent reply each one answered.
+   A new request, a change of mind or a preference about one screen is not a pattern. When the digest isn't enough to tell, `$S context <message id>` prints the conversation around it.
 
-Each session names its log file. When a message needs more context, grep the log around it. Don't read whole logs. Sessions that ran this skill are excluded.
+3. **Propose.** One small edit per pattern. Read the target first. If a rule already covers it, agents ignored that rule: sharpen or shorten it rather than adding a second one. Prefer replacing text to adding it, and write the rule so it holds in the next task, not only the one he was in.
+   - `CLAUDE.md`: how he wants agents to behave everywhere, and preferences about the skills that come from upstream (README, "From Theo"). The script applies it to `~/.codex/AGENTS.md` too.
+   - `skills/<name>/….md`: one of his own skills. This repo is public: no quotes from him, employer, client, host or account names, or anything personal, in `title` or `new`.
+   - A rule for one product repo has no target here. Leave it out.
 
-## 3. Find candidates
+   Write them to `/tmp/dream-<date>.json`, then `$S propose /tmp/dream-<date>.json`:
 
-Read the SKILL.md (and scripts) of every tstack skill the evidence touches before proposing a change to it.
+   ```json
+   [{
+     "title": "say what changed in plain words, it becomes the commit message",
+     "target": "CLAUDE.md",
+     "pattern": "corrected",
+     "old": "exact text to replace, found once in the file; empty to append",
+     "new": "the replacement",
+     "why": "one sentence: what went wrong and how this prevents it",
+     "evidence": [{"message": "<message id>", "quote": "his exact words"}]
+   }]
+   ```
 
-1. **Hand-rolled commands and scripts.** If agents rebuild the same command or script during a skill's work, it becomes a script in that skill's `scripts/` (or an option on an existing one), plus one line in SKILL.md saying when to run it. If the repeat belongs to a project rather than a skill (starting Keel's dev servers, a repo's test setup), it goes to that project (item 5) instead.
-2. **Corrections during a skill run.** When Thalles redirects an agent that was following a skill, fix the instruction the agent followed, or add the missing one.
-3. **Instructions that failed.** A wrong path, a script error, a step agents skip every time. Fix it so it can't fail the same way, preferably with a check in a script rather than more text.
-4. **Workflows with no skill.** The same kind of work in 3+ sessions on 2+ days with no skill. Draft the skill when the evidence shows the steps clearly. Otherwise, and for any change one session short of the bar, append it with its evidence to `~/.local/state/tstack/improve-skills-candidates.md`; read that file every run, and act once the evidence adds up.
-5. **Corrections outside tstack.** Thalles doesn't read the reply, so act on them instead of listing them. His own tooling and config (`~/.local/share/*` scripts like the overnight supervisor, `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` for corrections that hold in every project): fix it directly, the same bar applies. Timers run those scripts every minute, so edit a copy, `bash -n` or `py_compile` it, then `mv` it over the original. Product repos (Keel): don't edit or open PRs. Memory is off in Claude and Codex (Thalles turned it off on 2026-12-09), so a memory file reaches no one. A rule about how code is written goes to `code-like-thalles`; anything else goes to the candidates file.
+   It refuses what has no exact quote, was denied before, isn't small, or could leak something. Fix a refusal only when the proposal is really sound; never reword a denied one to get it through. No patterns is a good night: go to step 5.
 
-## 4. Apply the bar
+4. **Judge.** A model from another provider scores them, never you. `delegate_task` with `role: "review"`, `target: {"providerInstanceId": "codex", "model": "gpt-6.2-sol", "options": {"reasoningEffort": "high"}}` and the task `Read <brief path> and do what it says. Reply with only the JSON.` End your turn; its result wakes you. Save the JSON as it came to `/tmp/dream-<date>-verdict.json` and run `$S judge <file>`, which keeps the best 5. If Codex can't run, use the `antigravity` provider's `gemini-4-neon`. If neither can, stop without marking, so tomorrow's run covers today too.
 
-A change needs two independent sessions (two days of one scheduled thread count), or one explicit correction from Thalles. One odd session is an anecdote. Every change names its evidence (session id, time, and the command or a short quote) in the private log of step 5.
+5. **Mark.** `$S mark --at <started>`. Reply in one line: how many wait for the morning. Don't ask him anything at night.
 
-Skills that came from upstream (the "From Theo" table in the README) stay as he wrote them so his updates merge cleanly: a preference about one of them goes to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` instead.
+## Review
 
-Prefer tightening or deleting text over adding it. Match the skill's existing voice: short, concrete sentences. Never copy secrets, tokens, keys, customer data, log dumps or anything step 5 calls private into a skill. This skill may improve itself too.
+1. `$S show`. With `nothing pending`, say so in one line and settle the thread (`t3_thread_organize`).
+2. Send each proposal as printed, one `send_to_user` per proposal: the diff, his quotes, the judge's line.
+3. Ask with the question tool, one question per proposal (4 per call, so a fifth takes a second call): `P3: <title>?` with **Approve** and **Deny**. Wait as long as it takes.
+4. `$S approve P3 P5`, then `$S deny P4 --reason "<his words, if he gave any>"`. Approving applies it: CLAUDE.md and AGENTS.md on this machine, skills as a commit pushed to main. When he wants it worded differently, that is not an approval yet: write the new text to a file, `$S revise P3 <file>`, show him the new diff and ask again.
+5. No answer means it stays pending for the next morning. If he answers later in plain text, do step 4 then.
 
-## 5. Commit in a worktree
-
-```bash
-git -C /work/tstack fetch origin
-git -C /work/tstack worktree add --detach /work/tstack/.worktrees/improve-<date> origin/main
-```
-
-Run every script you add or change once for real, or at least `bash -n` / `python3 -m py_compile` it with a sample input. One commit per change, whose message says only what changed and why, in general terms.
-
-**The repo is public.** Files and commit messages never carry session ids, quotes from his sessions, employer, client or product-internal names, hosts, IPs, account names or anything personal. A skill that needs such a value reads it from `~/.config/<skill>/`. The evidence goes to `~/.local/state/tstack/improve-skills-log.md` instead: append the short sha, the session ids, times, and the command or quote. Before pushing, read the full output of `git log -p origin/main..HEAD` for this.
-
-## 6. Land it
-
-Every change goes straight to main, including ones to what a skill posts, approves or merges under Thalles's account (he said so on 2026-10-29). Never open a PR:
-
-```bash
-git -C /work/tstack/.worktrees/improve-<date> push origin HEAD:main   # rejected? git pull --rebase origin main, re-check, push again
-git -C /work/tstack pull --ff-only
-/work/tstack/install.sh
-```
-
-Never force-push.
-
-Remove the worktree when done: `git -C /work/tstack worktree remove /work/tstack/.worktrees/improve-<date>`. When nothing passes the bar, commit nothing.
-
-## 7. Mark the review done
-
-```bash
-python3 -I $S/digest.py --mark --at <started>
-```
-
-Use the `started` time from step 2, so sessions that ran during the review are seen next time. Mark even when there was nothing to change. Don't mark if the run failed midway.
-
-**Reply.** Nobody reads it; the private log is the record. One line per commit (short sha, what changed) and one line per change outside tstack (file). With no changes, say so in one line.
+Reply with one line per decision. `~/.local/state/tstack/improve-skills/log.jsonl` keeps every proposal, verdict and decision, and `backups/` the files from before each CLAUDE.md edit.
