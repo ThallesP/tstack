@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+// A private headless Firefox for one agent session, started with a copy of Thalles's cookies.
+// Nothing here touches his screen, mouse or keyboard, so any number of agents can run one at once.
+// `browse start` leaves a small server holding the browser (refs, tabs and logins survive between
+// calls); every other command is a request to it.
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+const self = fileURLToPath(import.meta.url);
+const skill = path.dirname(path.dirname(self));
+const shots = "/work/.claude-scratch/desk/shots";
+const usage = `usage: browse [-l|-t seconds] <command>
+  start | stop
+  open URL | url | tabs | tab N
+  snap [SELECTOR] [--depth N]       the page's accessibility tree with refs (e12)
+  click REF|SELECTOR [right|double] | click X Y [right|double]
+  fill REF|SELECTOR TEXT | type TEXT | key COMBO... | scroll DY [X Y]
+  upload FILE [REF|SELECTOR] | wait TEXT [SECONDS] | shot [OUT.png]
+  run 'JS'                          Playwright code with page, context, browser; - reads stdin`;
+
+// snapshot refs: e12 on the page, f1e12 inside a frame or after a navigation
+const isRef = (text) => /^(f\d+)?e\d+$/.test(text);
+
+function owner() {
+  let pid = process.pid;
+  while (pid > 1) {
+    const comm = fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim();
+    if (comm === "claude" || comm === "codex") return pid;
+    pid = Number(fs.readFileSync(`/proc/${pid}/stat`, "utf8").split(")").pop().trim().split(" ")[1]);
+  }
+  return process.ppid;
+}
+
+// --- server: runs detached, holds the browser ---
+
+function liveCookies() {
+  const root = path.join(process.env.HOME, "snap/firefox/common/.mozilla/firefox");
+  const live = fs
+    .readdirSync(root)
+    .filter((name) => name.includes(".default"))
+    .map((name) => path.join(root, name))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+  // his Firefox holds the database open, so read a copy
+  const copy = fs.mkdtempSync(path.join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "browse-cookies-"));
+  for (const name of ["cookies.sqlite", "cookies.sqlite-wal"]) {
+    if (fs.existsSync(path.join(live, name))) fs.copyFileSync(path.join(live, name), path.join(copy, name));
+  }
+  try {
+    const db = new DatabaseSync(path.join(copy, "cookies.sqlite"), { readOnly: true });
+    const sameSite = { 1: "Lax", 2: "Strict" };
+    // only the default jar: containers and partitioned cookies carry originAttributes
+    const rows = db.prepare("SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies WHERE originAttributes = ''").all();
+    db.close();
+    return rows.map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.host,
+      path: c.path,
+      expires: Math.floor(Number(c.expiry) / 1000),
+      secure: Boolean(c.isSecure),
+      httpOnly: Boolean(c.isHttpOnly),
+      sameSite: sameSite[c.sameSite] ?? "None",
+    }));
+  } finally {
+    fs.rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+const keyNames = {
+  ctrl: "Control", shift: "Shift", alt: "Alt", super: "Meta", enter: "Enter", return: "Enter", tab: "Tab",
+  esc: "Escape", backspace: "Backspace", delete: "Delete", space: "Space", up: "ArrowUp", down: "ArrowDown",
+  left: "ArrowLeft", right: "ArrowRight", pageup: "PageUp", pagedown: "PageDown", home: "Home", end: "End",
+};
+
+// letters and digits as key codes (KeyA, Digit1), so shift+a gives "A"
+function keyName(key) {
+  if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`;
+  if (/^\d$/.test(key)) return `Digit${key}`;
+  if (/^f\d+$/i.test(key)) return key.toUpperCase();
+  return keyNames[key.toLowerCase()] ?? key;
+}
+
+async function serve(home, ownerPid) {
+  const { firefox } = await import("playwright-core");
+  const context = await firefox.launchPersistentContext(path.join(home, "profile"), { headless: true, viewport: { width: 1920, height: 1080 } });
+  context.setDefaultTimeout(10_000);
+  await context.addCookies(liveCookies());
+  let current = context.pages()[0] ?? (await context.newPage());
+  // a popup or a target=_blank link becomes the page commands act on, the way a person follows it
+  context.on("page", (p) => (current = p));
+
+  async function page() {
+    if (current.isClosed()) current = context.pages().at(-1) ?? (await context.newPage());
+    return current;
+  }
+
+  async function target(ref) {
+    const p = await page();
+    if (!isRef(ref)) return p.locator(ref);
+    const locator = p.locator(`aria-ref=${ref}`);
+    // a ref from an older snapshot never shows up, so don't wait out the timeout for it
+    if (!(await locator.count().catch(() => 0))) throw new Error(`${ref} is not on the page any more; run browse snap again`);
+    return locator;
+  }
+
+  function clickOptions(how) {
+    return { button: how === "right" ? "right" : "left", clickCount: how === "double" ? 2 : 1 };
+  }
+
+  const AsyncFunction = (async () => {}).constructor;
+
+  const commands = {
+    async open(url) {
+      const p = await page();
+      await p.goto(url, { waitUntil: "domcontentloaded" });
+      return `${JSON.stringify(await p.title())} ${p.url()}`;
+    },
+    async url() {
+      return (await page()).url();
+    },
+    async tabs() {
+      const pages = context.pages();
+      const lines = await Promise.all(pages.map(async (p, i) => `${i + 1}${p === current ? "*" : " "} ${JSON.stringify(await p.title())} ${p.url()}`));
+      return lines.join("\n");
+    },
+    async tab(n) {
+      current = context.pages()[Number(n) - 1] ?? current;
+      await current.bringToFront();
+      return `${await current.title()} ${current.url()}`;
+    },
+    async snap(...args) {
+      const depthAt = args.indexOf("--depth");
+      const depth = depthAt >= 0 ? Number(args.splice(depthAt, 2)[1]) : undefined;
+      const scope = args[0] ? await target(args[0]) : await page();
+      return scope.ariaSnapshot({ mode: "ai", depth });
+    },
+    async click(a, b, how) {
+      const p = await page();
+      const before = p.url();
+      if (/^\d+$/.test(a) && /^\d+$/.test(b ?? "")) await p.mouse.click(Number(a), Number(b), clickOptions(how));
+      else await (await target(a)).click(clickOptions(b));
+      // say where a link went, so nobody has to ask with url
+      await p.waitForLoadState("domcontentloaded").catch(() => {});
+      const now = await page();
+      if (now !== p || now.url() !== before) return `now at ${JSON.stringify(await now.title())} ${now.url()}`;
+    },
+    async fill(ref, text) {
+      await (await target(ref)).fill(text);
+    },
+    async type(text) {
+      await (await page()).keyboard.type(text);
+    },
+    async key(...combos) {
+      const p = await page();
+      for (const combo of combos) {
+        await p.keyboard.press(combo.split("+").map(keyName).join("+"));
+      }
+    },
+    async scroll(dy, x = 960, y = 540) {
+      const p = await page();
+      await p.mouse.move(Number(x), Number(y));
+      await p.mouse.wheel(0, Number(dy));
+    },
+    async upload(file, ref) {
+      if (ref) return void (await (await target(ref)).setInputFiles(file));
+      // Teams, Google and others hide the file input inside an iframe, so look in each frame
+      for (const frame of (await page()).frames()) {
+        const input = frame.locator("input[type=file]").first();
+        if (await input.count()) {
+          await input.setInputFiles(file);
+          return `uploaded ${path.basename(file)}`;
+        }
+      }
+      throw new Error("no file input on the page; click the site's upload button first, then run upload again");
+    },
+    async wait(text, seconds = 60) {
+      await (await page()).getByText(text).first().waitFor({ timeout: Number(seconds) * 1000 });
+      return `found: ${text}`;
+    },
+    async shot(out) {
+      out ??= path.join(shots, `browse-${Date.now()}.png`);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      await (await page()).screenshot({ path: out });
+      return out;
+    },
+    async run(code) {
+      const printed = [];
+      const show = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
+      const log = { log: (...v) => printed.push(v.map(show).join(" ")) };
+      let fn;
+      try {
+        // a bare expression returns its value; anything else runs as a function body
+        fn = new AsyncFunction("page", "context", "browser", "console", `return (\n${code}\n)`);
+      } catch {
+        fn = new AsyncFunction("page", "context", "browser", "console", code);
+      }
+      const value = await fn(await page(), context, context.browser(), log);
+      if (value !== undefined) printed.push(show(value));
+      return printed.join("\n");
+    },
+  };
+
+  async function shutdown() {
+    server.close();
+    await context.close().catch(() => {});
+    // the profile holds a copy of his cookies, so never leave it behind
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+
+  // the agent session that started this is gone: nobody will call stop
+  setInterval(() => {
+    try {
+      process.kill(ownerPid, 0);
+    } catch {
+      shutdown().then(() => process.exit(0));
+    }
+  }, 15_000);
+
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", async () => {
+      const { command, args } = JSON.parse(body);
+      if (command === "stop") {
+        await shutdown();
+        return res.end("stopped\n", () => process.exit(0));
+      }
+      try {
+        const out = await commands[command](...args);
+        res.end(out ? `${out}\n` : "");
+      } catch (error) {
+        // Playwright appends a long call log; the first lines say what went wrong
+        res.statusCode = 500;
+        const message = String(error.message ?? error).replace(/\x1b\[[0-9;]*m/g, "");
+        res.end(`${message.split("\n").slice(0, 8).join("\n")}\n`);
+      }
+    });
+  });
+  server.listen(path.join(home, "sock"));
+}
+
+// --- client ---
+
+function request(home, command, args) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: path.join(home, "sock"), method: "POST", path: "/" }, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d));
+      res.on("end", () => resolve({ ok: res.statusCode === 200, body }));
+    });
+    req.on("error", reject);
+    req.end(JSON.stringify({ command, args }));
+  });
+}
+
+async function start(home) {
+  if (await request(home, "url", []).catch(() => null)) return "ready (already running)";
+  if (!fs.existsSync(path.join(skill, "node_modules/playwright-core"))) {
+    execFileSync("npm", ["install", "--silent", "--no-audit", "--no-fund"], { cwd: skill, stdio: "inherit" });
+  }
+  const { firefox } = await import("playwright-core");
+  if (!fs.existsSync(firefox.executablePath())) {
+    execFileSync(process.execPath, [path.join(skill, "node_modules/playwright-core/cli.js"), "install", "firefox"], { stdio: "inherit" });
+  }
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const log = fs.openSync(path.join(home, "server.log"), "w");
+  spawn(process.execPath, [self, "--serve", home, String(owner())], { detached: true, stdio: ["ignore", log, log] }).unref();
+  for (let i = 0; i < 300; i++) {
+    if (await request(home, "url", []).catch(() => null)) return "ready";
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`browser did not start; see ${path.join(home, "server.log")}`);
+}
+
+async function main(argv) {
+  if (argv[0] === "--serve") return serve(argv[1], Number(argv[2]));
+  const home = `/work/.claude-scratch/desk/browse/${owner()}`;
+
+  let look;
+  if (argv[0] === "-l" || argv[0] === "-t") {
+    look = { with: argv[0] === "-t" ? "snap" : "shot", seconds: Number(argv[1]) };
+    argv = argv.slice(2);
+  }
+  let [command, ...args] = argv;
+  if (!command || command === "-h" || command === "--help") return console.log(usage);
+  if (command === "start") return console.log(await start(home));
+  if (command === "run" && (args[0] === "-" || args.length === 0)) args = [fs.readFileSync(0, "utf8")];
+  if (!["stop", "open", "url", "tabs", "tab", "snap", "click", "fill", "type", "key", "scroll", "upload", "wait", "shot", "run"].includes(command)) {
+    console.error(`unknown command: ${command}\n${usage}`);
+    process.exit(1);
+  }
+
+  const reply = await request(home, command, args).catch(() => {
+    if (command === "stop") {
+      fs.rmSync(home, { recursive: true, force: true });
+      return { ok: true, body: "stopped\n" };
+    }
+    console.error("no private browser for this session; run: browse start");
+    process.exit(1);
+  });
+  process.stdout.write(reply.body);
+  if (!reply.ok) process.exit(1);
+
+  if (look && ["open", "click", "fill", "type", "key", "scroll", "upload", "run", "tab"].includes(command)) {
+    await new Promise((r) => setTimeout(r, look.seconds * 1000));
+    const after = await request(home, look.with, []);
+    process.stdout.write(after.body);
+  }
+}
+
+main(process.argv.slice(2)).catch((error) => {
+  console.error(error.message ?? error);
+  process.exit(1);
+});

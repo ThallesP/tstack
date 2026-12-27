@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+set -u
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+export YDOTOOL_SOCKET=$XDG_RUNTIME_DIR/.ydotool_socket
+here=$(dirname "$(readlink -f "$0")")
+state=/work/.claude-scratch/desk
+app=com.t3tools.T3Code
+mkdir -p "$state/shots"
+
+declare -A codes=(
+  [ctrl]=29 [shift]=42 [alt]=56 [super]=125 [enter]=28 [return]=28 [esc]=1 [tab]=15 [space]=57
+  [backspace]=14 [delete]=111 [up]=103 [down]=108 [left]=105 [right]=106 [pageup]=104 [pagedown]=109
+  [f5]=63 [a]=30 [b]=48 [c]=46 [d]=32 [e]=18 [f]=33 [g]=34 [h]=35 [i]=23 [j]=36 [k]=37 [l]=38 [m]=50
+  [n]=49 [o]=24 [p]=25 [q]=16 [r]=19 [s]=31 [t]=20 [u]=22 [v]=47 [w]=17 [x]=45 [y]=21 [z]=44
+  [1]=2 [2]=3 [3]=4 [4]=5 [5]=6 [6]=7 [7]=8 [8]=9 [9]=10 [0]=11
+)
+
+# the screen, mouse and keyboard are one device, so one agent session holds the desktop at a time
+function owner {
+  local p=$$
+  while [ "$p" -gt 1 ]; do
+    case $(ps -o comm= -p "$p") in claude | codex) echo "$p"; return ;; esac
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+  done
+  echo "$PPID"
+}
+me=$(owner)
+lease=$state/lease
+
+function holder {
+  read -r who expires 2> /dev/null < "$lease" || { who=; expires=0; }
+  if [ -n "$who" ] && { [ "$expires" -lt "$(date +%s)" ] || ! kill -0 "$who" 2> /dev/null; }; then who=; fi
+}
+
+function take {
+  exec 9> "$state/lease.lock"
+  waited=0
+  while :; do
+    flock 9
+    holder
+    if [ -z "$who" ] || [ "$who" = "$me" ]; then
+      read -r last _ 2> /dev/null < "$lease" || last=
+      # someone else had it since our last look, so what we saw may be gone
+      [ "$last" = "$me" ] || touch "$state/stale.$me"
+      echo "$me $(($(date +%s) + 90))" > "$lease"
+      flock -u 9
+      pgrep -x ydotoold > /dev/null || start > /dev/null
+      return
+    fi
+    flock -u 9
+    [ "$waited" = 0 ] && echo "another agent session ($who) is using the desktop, waiting up to 3 min. For a web page, scripts/browse is a private browser that runs alongside." >&2
+    [ "$waited" -ge 180 ] && { echo "desktop still busy, giving up"; exit 1; }
+    sleep 3
+    waited=$((waited + 3))
+  done
+}
+
+function permission {
+  gdbus call --session -d org.freedesktop.impl.portal.PermissionStore -o /org/freedesktop/impl/portal/PermissionStore \
+    -m "org.freedesktop.impl.portal.PermissionStore.$1" screenshot "${@:2}" > /dev/null
+}
+
+function portal_alive {
+  timeout 5 gdbus call --session -d org.freedesktop.portal.Desktop -o /org/freedesktop/portal/desktop \
+    -m org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Screenshot version > /dev/null 2>&1
+}
+
+function start {
+  if ! portal_alive; then
+    echo "portal hung, restarting it"
+    timeout 30 systemctl --user restart xdg-desktop-portal-gnome xdg-desktop-portal
+    portal_alive || { echo "portal still not answering"; exit 1; }
+  fi
+  permission SetPermission true screenshot "$app" "['yes']"
+  pgrep -x ydotoold > /dev/null || setsid nohup ydotoold --socket-path="$YDOTOOL_SOCKET" --socket-own="$(id -u):$(id -g)" > "$state/ydotoold.log" 2>&1 &
+  current=$(gsettings get org.gnome.desktop.peripherals.mouse accel-profile | tr -d "'")
+  [ "$current" = flat ] || echo "$current" > "$state/accel"
+  gsettings set org.gnome.desktop.peripherals.mouse accel-profile flat
+  # Firefox joins the accessibility bus only if it starts while this is on; left on after stop.
+  busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true 2> /dev/null || true
+  sleep 1
+  echo "ready"
+}
+
+function stop {
+  holder
+  if [ -n "$who" ] && [ "$who" != "$me" ]; then
+    echo "stopped (another session holds the desktop now, leaving it set up)"
+    return
+  fi
+  echo "$me 0" > "$lease"
+  gsettings set org.gnome.desktop.peripherals.mouse accel-profile "$(cat "$state/accel" 2> /dev/null || echo default)"
+  rm -f "$state/accel"
+  pids=$(pgrep -x ydotoold) && kill $pids && sleep 0.5
+  permission DeletePermission "$app" 2> /dev/null
+  echo "stopped"
+}
+
+function looked {
+  holder
+  [ "$who" = "$me" ] && rm -f "$state/stale.$me"
+}
+
+function ax {
+  AX_REFS=$state/refs.$me.json timeout 30 python3 -I "$here/ax.py" "$@"
+}
+
+function shot {
+  looked
+  window=
+  if [ "${1:-}" = -w ]; then
+    rect=$(ax rect "${2:-}") || exit 1
+    window=$2
+    shift 2
+  fi
+  out=${1:-$state/shots/$(date +%H%M%S%N).png}
+  timeout 20 systemd-run --user --scope --quiet --unit "app-$app-desk$RANDOM.scope" python3 -I "$here/shot.py" "$out" > /dev/null \
+    || { echo "screenshot failed; run: desk start"; exit 1; }
+  if [ -n "$window" ]; then
+    # only that window, so other apps' content stays out of the image; its pixels are offset by the window origin
+    python3 -I -c 'import sys; from PIL import Image; x, y, w, h = map(int, sys.argv[2:]); Image.open(sys.argv[1]).crop((x, y, x + w, y + h)).save(sys.argv[1])' "$out" $rect
+    read -r x y _ <<< "$rect"
+    echo "$out (window at $x,$y: screen point = image point + $x,$y)"
+  else
+    echo "$out"
+  fi
+}
+
+function key {
+  for combo in "$@"; do
+    IFS=+ read -ra parts <<< "${combo,,}"
+    down=() up=()
+    for part in "${parts[@]}"; do
+      code=${codes[$part]:-}
+      [ -n "$code" ] || { echo "unknown key: $part"; exit 1; }
+      down+=("$code:1")
+      up=("$code:0" "${up[@]}")
+    done
+    ydotool key "${down[@]}" "${up[@]}" > /dev/null
+    sleep 0.15
+  done
+}
+
+function click {
+  if [[ $1 =~ ^e[0-9]+$ ]]; then
+    where=$(ax where "$1") || exit 4
+    set -- $where "${2:-left}"
+  fi
+  ydotool mousemove --absolute -x "$1" -y "$2" > /dev/null
+  sleep 0.25
+  case ${3:-left} in
+    right) ydotool click 0xC1 > /dev/null ;;
+    double) ydotool click 0xC0 > /dev/null; sleep 0.08; ydotool click 0xC0 > /dev/null ;;
+    *) ydotool click 0xC0 > /dev/null ;;
+  esac
+}
+
+# the overview search brings up an open app's window, or launches it
+function raise {
+  key super
+  sleep 0.6
+  ydotool type --key-delay 8 -- "$1" > /dev/null
+  sleep 0.8
+  key enter
+  sleep 0.8
+}
+
+function paste {
+  WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} wl-copy < "$1" || { echo "wl-copy failed"; exit 1; }
+  sleep 0.3
+  key ctrl+v
+}
+
+look= then=
+if [ "${1:-}" = -l ] || [ "${1:-}" = -t ]; then
+  [[ ${2:-} =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "usage: desk -l|-t SECONDS <action> ..."; exit 1; }
+  then=$1 look=$2
+  shift 2
+fi
+
+case ${1:-} in
+  click | move | key | type | paste | open | raise | do | focus | set)
+    take
+    if [ -e "$state/stale.$me" ]; then
+      echo "another agent used the desktop since your last look. Look again (desk tree, find, windows or shot), then act."
+      exit 3
+    fi
+    ;;
+  start) take ;;
+esac
+
+case ${1:-} in
+  start) start; looked; ax windows || true ;;
+  stop) stop ;;
+  shot) shift; shot "$@" ;;
+  click) click "$2" "${3:-}" "${4:-}" ;;
+  move) ydotool mousemove --absolute -x "$2" -y "$3" > /dev/null ;;
+  key) shift; key "$@" ;;
+  type) ydotool type --key-delay 8 -- "$2" > /dev/null ;;
+  paste) paste "${2:-/dev/stdin}" ;;
+  open) key ctrl+t; sleep 0.4; ydotool type --key-delay 4 -- "$2" > /dev/null; key enter ;;
+  raise) raise "$2" ;;
+  windows | tree | find) looked; ax "$@" || exit $? ;;
+  do | focus | set | where) ax "$@" || exit $? ;;
+  *) echo "usage: desk [-l|-t seconds] start|stop|shot [-w window] [out.png]|windows|tree [window] [--text|--all]|find text [window]|do ref [action]|focus ref|set ref text|where ref|click x y|ref [left|right|double]|move x y|key combo...|type text|paste [file]|open url|raise app"; exit 1 ;;
+esac
+
+case ${1:-} in
+  click | move | key | type | paste | open | raise | do | focus | set)
+    [ -z "$look" ] || { sleep "$look"; if [ "$then" = -t ]; then looked; ax tree; else shot; fi; } ;;
+esac

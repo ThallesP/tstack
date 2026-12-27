@@ -1,0 +1,10 @@
+.venv/
+.bin/
+node_modules/
+__pycache__/
+*.pyc
+.env*
+*.key
+.token*
+wallet.json
+.worktrees/

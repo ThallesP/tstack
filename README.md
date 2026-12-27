@@ -1,53 +1,54 @@
 # tstack
 
-The agent skills I use every day, cleaned up so anyone can use them. They work
-in Claude Code and Codex. Some use [T3 Code](https://github.com/pingdotgg/t3code)
-features when they are available and fall back to native tools when they are
-not.
-
-## Skills
-
-| Skill | Say | What it does |
-|---|---|---|
-| `full-send` | "full send" | Takes a change to a merged PR with nobody watching: proves it, reviews it, files it, babysits it, merges it. |
-| `full-stop` | "full stop" | Same as `full-send`, but stops when the PR is ready for you to merge. |
-| `council` | "council" | Gets review from three models from different providers, and loops until they agree. |
-| `sol-loop` | "sol loop" | Reviews a change with GPT Sol in a loop until both agents agree. |
-| `file-pr` | "file a PR" | Files a short PR that leads with the problem, not an inventory of changes. |
-| `takeover` | "take over" | Finishes someone else's PR, branch, or agent thread, and keeps their credit. |
-| `babysit-pr` | "babysit" | Watches a PR through CI and review bots, and fixes the real findings. |
-| `modernize` | "modernize" | Rebases an old PR and decides if it should still exist. |
-| `catch-up` | "catch up" | Gets you back into an old thread: drops and cleans up obsolete work, or modernizes it and summarizes where it stands. |
-| `leaving-pr-comments` | (automatic) | Formats comments that an agent posts on your behalf. |
-
-Some skills call others. Install the ones they need too:
-
-- `full-send` uses `sol-loop`, `file-pr`, and `babysit-pr`.
-- `full-stop` uses `full-send`.
-- `takeover` uses `modernize`, `file-pr`, `babysit-pr`, and `leaving-pr-comments`.
-- `file-pr`, `babysit-pr`, `modernize`, and `catch-up` use `leaving-pr-comments`.
+My agent skills for Claude Code and Codex, driven from T3 Code. Based on [Theo's tstack](https://github.com/t3dotgg/tstack), plus my own.
 
 ## Install
 
 ```bash
-git clone https://github.com/t3dotgg/tstack
-cp -R tstack/skills/* ~/.claude/skills/   # Claude Code
-cp -R tstack/skills/* ~/.codex/skills/    # Codex
+git clone https://github.com/ThallesP/tstack.git /work/tstack
+/work/tstack/install.sh
 ```
 
-## Requirements
+`install.sh` links every skill into `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills`, and removes links to skills that are gone. The checkout is the source of truth: edit a skill here and every harness sees it.
 
-- An authenticated [GitHub CLI](https://cli.github.com) (`gh`).
-- `python3` for `babysit-pr`'s `pr-wait` script.
-- `council` and `sol-loop` need subagents on other providers' models. T3 Code
-  does this with `delegate_task`. Otherwise you need a harness that can run
-  those models.
+## From Theo
 
-## Make them yours
+Kept as he wrote them, so his updates merge cleanly. My preferences about them live in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`.
 
-These are starting points. Edit them. Put personal settings, like which models
-sit on your council, in your `CLAUDE.md` or `AGENTS.md`, so you can update the
-skills without losing them.
+| Skill | Say | What it does |
+|---|---|---|
+| `full-send` | "full send" | takes a change to a merged PR with nobody watching |
+| `full-stop` | "full stop" | same, but stops when the PR is ready for me to merge |
+| `council` | "council" | review from three models of different providers until they agree |
+| `sol-loop` | "sol loop" | review with GPT Sol in a loop |
+| `file-pr` | "file a PR" | a short PR that leads with the problem |
+| `takeover` | "take over" | finishes someone else's PR, branch or thread, keeping their credit |
+| `babysit-pr` | "babysit" | watches a PR through CI and review bots |
+| `modernize` | "modernize" | rebases an old PR and decides if it should still exist |
+| `catch-up` | "catch up" | gets me back into an old thread, or drops it |
+| `leaving-pr-comments` | (automatic) | formats comments an agent posts for me |
+
+Get his updates:
+
+```bash
+git remote add upstream https://github.com/t3dotgg/tstack.git   # once
+git fetch --no-tags upstream && git merge upstream/main
+```
+
+## Mine
+
+| Skill | What it does |
+|---|---|
+| `code-like-thalles` | how I write code by hand, and the agent habits I reject |
+| `review-pr` | reviews a PR with the questions I ask on every one |
+| `desktop-control` | drives my real desktop and signed-in Firefox |
+| `paper` | designs in Paper through its desktop app |
+| `screen-demo` | Screen Studio-style demo videos, scripted |
+| `tick-wake` | runs a script on a timer and wakes a thread only when it prints something |
+| `improve-skills` | daily: reads recent sessions and fixes these skills from evidence |
+| `improve-dictation` | daily: fixes what my speech to text keeps mishearing |
+
+They are written for my machine (Linux, GNOME, T3 Code), so expect to change paths. Private values live in `~/.config/<skill>/`, never here.
 
 ## License
 
