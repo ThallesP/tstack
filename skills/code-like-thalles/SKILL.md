@@ -91,6 +91,7 @@ Check your diff against this list before you hand it over. Each one has been cor
 | Go that keeps the TypeScript it was ported from: helpers that emulate `undefined` or truthiness (`jsKey`, `truthy`) or JS strings (`TrimJS`, `UTF16Len`), `any`/`map[string]any` rows walked with a loop in a loop | decode into typed structs; zero values and the standard library; delete the shim |
 | Download a file (`fetch` → `arrayBuffer()`/`Buffer`/base64) to forward it or attach it | a presigned URL the destination fetches itself; where it can't, stream it (`response.body` → `Readable.fromWeb` → upload) |
 | Backfill for existing rows committed with the feature: a `scripts/backfill-*.ts`, a `package.json` command, a `backfillX()` method, a data-only migration | run it once from outside the repo against the target env (psql, a throwaway script outside the repo, a message to a queue that already exists); the PR carries only the code new rows need |
+| A standalone script to enforce a code rule the repo's linter can check | configure or add a rule in the repo's linter |
 
 ## 10. From his old code, don't copy
 
