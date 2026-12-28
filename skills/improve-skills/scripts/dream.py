@@ -25,6 +25,7 @@ PRIVATE_WORDS = os.path.join(HOME, ".config/improve-skills/private-words.txt")
 KEEP = 5
 MIN_SCORE = 6
 MAX_ADDED_CHARS = 1200
+MAX_ADDED_CHARS_GLOBAL = 150
 PATTERNS = ("corrected", "repeated", "annoyed")
 
 SECRETS = [
@@ -284,8 +285,11 @@ def problem(db, proposal, theirs, denied, pending):
         return "looks like it contains a secret"
     if proposal["old"] and (count := target_text(target).count(proposal["old"])) != 1:
         return f"old text is in {target} {count} times, needs exactly 1"
-    if len(proposal["new"]) - len(proposal["old"]) > MAX_ADDED_CHARS:
-        return f"not a small edit: adds more than {MAX_ADDED_CHARS} characters"
+    if target == "CLAUDE.md" and proposal["pattern"] != "annoyed":
+        return "CLAUDE.md is only for what annoyed the user: put it in a skill or leave it out"
+    limit = MAX_ADDED_CHARS_GLOBAL if target == "CLAUDE.md" else MAX_ADDED_CHARS
+    if len(proposal["new"]) - len(proposal["old"]) > limit:
+        return f"not a small edit: adds more than {limit} characters"
 
     for past in denied:
         if similar(proposal, past):

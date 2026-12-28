@@ -23,9 +23,9 @@ Two scheduled runs: `/improve-skills` at 4am his time and `/improve-skills revie
    A new request, a change of mind or a preference about one screen is not a pattern. When the digest isn't enough to tell, `$S context <message id>` prints the conversation around it.
 
 3. **Propose.** One small edit per pattern. Read the target first. If a rule already covers it, agents ignored that rule: sharpen or shorten it rather than adding a second one. Prefer replacing text to adding it, and write the rule so it holds in the next task, not only the one he was in.
-   - `CLAUDE.md`: how he wants agents to behave everywhere, and preferences about the skills that come from upstream (README, "From Theo"). The script applies it to `~/.codex/AGENTS.md` too.
-   - `skills/<name>/….md`: one of his own skills. This repo is public: no quotes from him, employer, client, host or account names, or anything personal, in `title` or `new`.
-   - A rule for one product repo has no target here. Leave it out.
+   - `skills/<name>/….md`: the default, one of his own skills. Design goes to `design-like-thalles`, code to `code-like-thalles`. This repo is public: no quotes from him, employer, client, host or account names, or anything personal, in `title` or `new`.
+   - `CLAUDE.md`: the last resort, he keeps it very slim. Only when he was clearly annoyed and no skill fits. Shorten or replace what is there; the script refuses more than 150 added characters. It applies to `~/.codex/AGENTS.md` too.
+   - A rule for one product repo has no target here. Leave it out. When several patterns need a skill that doesn't exist, name it in the step 5 reply instead.
 
    Write them to `/tmp/dream-<date>.json`, then `$S propose /tmp/dream-<date>.json`:
 
