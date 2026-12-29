@@ -11,7 +11,7 @@ Minimal, calm and specific to the product. Minimal means little text, not empty 
 
 - **Existing app:** open its nearest screens first and reuse their components, layout and spacing. A new look only when asked for one.
 - **New product:** look at real ones on Mobbin (through Executor), mostly developer tools and startups: Linear, Railway, Polar, Mintlify, Better Auth, Cal.com. Take ideas, never a copy.
-- **Show, don't describe:** render a few options that really differ. For a landing page, render the whole page, not just the hero.
+- **Show, don't describe:** render a few distinct web or app design options in Doop via Executor unless the task specifies another tool. For a landing page, render the whole page, not just the hero.
 - **After a pick:** keep what was liked, change only what was criticized, and delete the rejected options. The built version must match the picked design.
 
 ## Space
