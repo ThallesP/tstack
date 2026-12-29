@@ -13,6 +13,7 @@ Minimal, calm and specific to the product. Minimal means little text, not empty 
 - **New product:** look at real ones on Mobbin (through Executor), mostly developer tools and startups: Linear, Railway, Polar, Mintlify, Better Auth, Cal.com. Take ideas, never a copy.
 - **Show, don't describe:** render a few distinct web or app design options in Doop via Executor unless the task specifies another tool. For a landing page, render the whole page, not just the hero.
 - **After a pick:** keep what was liked, change only what was criticized, and delete the rejected options. The built version must match the picked design.
+- **Independent model runs on one design brief:** work from the brief without reading the other runs' threads. In Doop, create a design named after your model and leave the other runs' designs untouched.
 
 ## Space
 
