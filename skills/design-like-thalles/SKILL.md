@@ -19,7 +19,7 @@ Minimal, calm and specific to the product. Minimal means little text, not empty 
 
 - Keep a title close to what it introduces, and sections close to each other. Check the bottom of sheets, cards and code blocks for leftover space.
 - If a screen feels empty, make its content bigger or add something useful, such as an image or the next step. Don't add filler text.
-- If it feels crowded, remove things first, then move details to a tooltip, sheet or another page.
+- If a screen feels crowded, remove things first. In dense lists, keep the fields people need to scan and move secondary details and setup steps into the item view. Elsewhere, use a tooltip, sheet or another page for details.
 - Align edges and keep equal gaps equal.
 
 ## Text
