@@ -1,6 +1,6 @@
 ---
 name: design-like-thalles
-description: Design the way Thalles likes it. Use whenever you design, redesign or restyle something Thalles will look at (a page, app screen, dashboard, landing page, card, slide, chart, video frame), in code, Doop, Paper or HTML, and when choosing its copy, colors, fonts, spacing or animation. Covers what reads as AI slop, how much space and text to use, and how to show options.
+description: Use when designing, redesigning or restyling a page, app screen, dashboard, landing page, card, slide, chart or video frame in code, Doop, Paper or HTML, or when choosing its copy, colors, fonts, spacing or animation. When proposing a new screen or a substantial change to a screen layout or user flow, include a mockup that shows the proposed change. Covers visual style, spacing, copy and how to present options.
 ---
 
 # Design like Thalles
