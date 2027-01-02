@@ -31,7 +31,7 @@ Minimal, calm and specific to the product. Minimal means little text, not empty 
 
 ## Look
 
-- Dark dashboards use neutral grays, never a blue tint. Color marks status. Cards must still stand out from the background.
+- Dark dashboards use neutral grays, never a blue tint. Use color for status the reader needs to notice at a glance. Avoid repeating green dots down a settings list. Cards must still stand out from the background.
 - A clean sans for titles, not the elegant serif agents reach for. No small uppercase monospace labels.
 - No decorative gradients, glows, glass cards, colored borders on the active item, or brutalism.
 - Art says something about this product; a stock globe could be on any site. Dither is welcome in one place, not all over, and never behind text that gets hard to read.
